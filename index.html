@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>YixinLin</title>
+  <meta name="description" content="Architecture, urban design, photography and moving image by Yixin Lin.">
+  <link rel="icon" type="image/svg+xml" href="dot.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="media.js"></script>
+  <script defer src="cities.js"></script>
+  <script defer src="content.js"></script>
+  <script defer src="viewer.js"></script>
+  <script defer src="pointer.js"></script>
+  <script defer src="motion.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead is-home">
+    <div class="identity">
+      <a class="primary name" href="#/" aria-label="YixinLin home">YixinLin</a>
+    </div>
+    <nav class="navigation" aria-label="Works">
+      <a class="primary work" href="#/">Works</a>
+      <div class="subline categories">
+        <a data-page="projects" href="#/projects">Project</a>
+        <a data-page="video" href="#/video">Video</a>
+        <a data-page="photography" href="#/photography">Photography</a>
+      </div>
+    </nav>
+    <div class="identity-info">
+      <a class="primary" data-page="info" href="#/info">Info</a>
+      <div class="subline languages" role="group" aria-label="Reading language">
+        <button type="button" data-language="en" aria-label="English" aria-pressed="true">EN</button>
+        <button type="button" data-language="zh" lang="zh-CN" aria-label="中文" aria-pressed="false">中</button>
+      </div>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <noscript>Enable JavaScript to view the portfolio.</noscript>
+  </main>
+  <template id="home-end">
+    <footer class="colophon" aria-label="Yixin Lin">
+      <div class="subline colophon-links">
+        <a class="signature-contact" aria-label="Email Yixin Lin">@ 2027 Yixin Lin / <span lang="zh-CN">林奕昕</span></a>
+        <button class="to-top" type="button">Back to top <span aria-hidden="true">↑</span></button>
+      </div>
+      <div class="primary signature" aria-label="YIXIN LIN"><span style="--i:0">Y</span><span style="--i:1">I</span><span style="--i:2">X</span><span style="--i:3">I</span><span style="--i:4">N</span> <span style="--i:5">L</span><span style="--i:6">I</span><span style="--i:7">N</span></div>
+    </footer>
+  </template>
+  <div class="letters" aria-hidden="true"></div>
+  <div class="pointer-art" aria-hidden="true">
+    <svg class="pointer" width="24" height="24" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="7"/>
+      <path d="M6.25 5 17.75 12 6.25 19Z"/>
+    </svg>
+  </div>
+</body>
+</html>
