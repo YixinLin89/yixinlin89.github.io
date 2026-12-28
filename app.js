@@ -206,6 +206,9 @@ function videoDetail() {
   </article>`;
 }
 function profile() {
+  const phoneLink = info.phone
+    ? `<a href="tel:${info.phone.replace(/[^+0-9]/g,'')}">${esc(info.phone)}</a>`
+    : '';
   const copy=['en','zh'].map(lang=>{
     const name=lang==='zh'?info.zhName:info.name;
     const entries=info.entries.map(([year,en,zh])=>
@@ -214,6 +217,7 @@ function profile() {
     return `<div class="profile-copy" ${reading(lang)}>
         <h1>${esc(name)}</h1>
         <div class="contact">
+          ${phoneLink}
           <a href="mailto:${info.email}">${info.email}</a>
         </div>
         <div class="prose">${paragraphs(info[lang])}</div>

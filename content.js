@@ -108,6 +108,7 @@ const film = {
 
 const info = {
   "name": "Yixin Lin",
+  "phone": "(+86) 18006841907",
   "email": "yixin.lin.25@alumni.ucl.ac.uk",
   "en": "Yixin is a multidisciplinary designer with a background in architecture and urban design. Yixin completed the MArch in Urban Design with Distinction at The Bartlett School of Architecture, University College London, where the graduation project received the Bartlett Bronze Prize. During this time, he also explored computational design and the role of emerging technologies in shaping urban perception.\n\nYixin is drawn to the relationship between spatial design and visual storytelling. With a sensitivity to proportion, rhythm, and composition, he explores how design can guide the eye and shape the way people experience a space. This attention to spatial relationships extends into graphic design, where the interplay of images, typography, and white space brings clarity and character to complex ideas.",
   "zh": "林奕昕是一位跨学科设计师，拥有建筑学与城市设计背景，设计实践涵盖空间设计与视觉传达。他以优异成绩（Distinction）毕业于伦敦大学学院巴特莱特建筑学院城市设计硕士专业，毕业设计取得满分并荣获Bartlett Bronze Prize。硕士期间，他还将研究视野拓展至计算设计领域，关注新兴技术对城市感知方式的影响。\n\n奕昕关注空间设计与视觉叙事之间的内在联系。凭借对比例、节奏与构图的敏锐感知，他探索设计如何引导视线，影响人们感知与体验空间的方式。这份对空间关系的敏感也延伸至平面设计之中，他善于通过图像、文字与留白之间的相互关系，将复杂的内容或理念转化为清晰而富有个性的视觉表达。",
