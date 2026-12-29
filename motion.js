@@ -27,7 +27,7 @@ const pictureMotion=(()=>{
     ].map(v=>(Math.max(0,v)*100)+'%').join(' ')+')'};
   }
   function capture(image,opening){
-    if(!image?.naturalWidth || !image.complete || !supported())return null;
+    if(!image?.naturalWidth || !supported())return null;
     const from=frame(image);
     if(!from)return null;
     const fading=[];
@@ -39,37 +39,38 @@ const pictureMotion=(()=>{
         if(bounds)fading.push([other,bounds]);
       }
     }
-    return {from,source:image,src:image.currentSrc||image.src,fading};
+    return {from,source:image,fading};
   }
-  function layer(url,box,kind){
-    const img=new Image();
+  function layer(img,box,kind){
+    // Move already decoded nodes. A second request for the same URL may
+    // miss the browser cache, especially on a cold or revalidated page.
     img.className=kind;
     img.alt='';
     img.setAttribute('aria-hidden','true');
-    img.src=url;
+    img.removeAttribute('data-trim');
     img.style.width=box.w+'px';
     img.style.height=box.h+'px';
     document.body.append(img);
     return img;
   }
-  function move(snapshot,target,opening,photo,release){
-    const to=snapshot && target?.getAttribute('src') && frame(target);
+  function move(snapshot,target,opening,photo,release,viewer){
+    const to=snapshot && target && frame(target);
     if(!to || !supported()){release();return;}
-    const {from,source,src:preview,fading}=snapshot;
+    const {from,source,fading}=snapshot;
     const transient=[];
     const place=(b,base)=>({
       transform:'translate3d('+b.x+'px,'+b.y+'px,0) scale('+b.w/base.w+','+b.h/base.h+')',
       clipPath:b.clipPath
     });
     for(const [other,bounds] of fading){
-      const ghost=layer(other.currentSrc||other.src,bounds,'fading-plate');
+      const ghost=layer(other,bounds,'fading-plate');
       Object.assign(ghost.style,place(bounds,bounds));
       const fade=ghost.animate([{opacity:1},{opacity:0}],{duration:260,easing:'ease-out',fill:'forwards'});
       fade.onfinish=()=>ghost.remove();
       transient.push(ghost);
     }
     const changed=source.dataset.key!==target.dataset.key;
-    const flying=layer(preview,to,'image-flight');
+    const flying=layer(source,to,'image-flight');
     transient.push(flying);
     target.classList.add('in-transit');
     const duration=opening ? (photo?840:620) : 540;
@@ -89,7 +90,7 @@ const pictureMotion=(()=>{
       const w=to.w*scale,h=to.h*scale;
       const first={x:from.x+(from.w-w)/2,y:from.y+(from.h-h)/2,w,h,
         clipPath:'inset('+(50*(1-from.h/h))+'% '+(50*(1-from.w/w))+'%)'};
-      const cover=layer(target.currentSrc||target.src,to,'image-flight');
+      const cover=layer(target.cloneNode(),to,'image-flight');
       transient.push(cover);
       travel.effect.setKeyframes([start,{...start,opacity:0,offset:.33},{...start,opacity:0}]);
       cover.animate([place(first,to),end],timing);
@@ -108,10 +109,17 @@ const pictureMotion=(()=>{
       finish=null;
       target.classList.remove('in-transit');
       for(const el of transient)el.remove();
+      if(opening && !changed){
+        for(const animation of flying.getAnimations())animation.cancel();
+        flying.removeAttribute('style');
+        flying.removeAttribute('aria-hidden');
+        flying.className='';
+        viewer.land(flying);
+      }
       release();
     };
     finish=cleanup;
-    const ready=target.decode().catch(()=>{});
+    const ready=opening ? (changed ? viewer.ready : null) : target.decode().catch(()=>{});
     Promise.all([travel.finished,ready]).then(()=>{
       if(finish!==cleanup)return;
       if(!changed||!opening){cleanup();return;}

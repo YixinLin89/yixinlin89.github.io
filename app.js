@@ -231,12 +231,6 @@ let pageRequests=new AbortController();
 // requests immediately on navigation, but leave active downloads time to finish.
 let slowMedia=location.protocol!=='file:' && performance.now()>4000;
 function compactSize(id){return previews[id]?.compact || 960}
-function gallerySize(id){
-  const connection=navigator.connection;
-  const smaller=innerWidth<=700 || slowMedia || connection?.saveData ||
-    ['slow-2g','2g','3g'].includes(connection?.effectiveType);
-  return smaller ? compactSize(id) : 1440;
-}
 async function decodedImage(url,priority,signal,timeout=60000){
   if(signal.aborted)return null;
   const buffer=new Image();
@@ -261,7 +255,7 @@ async function decodedImage(url,priority,signal,timeout=60000){
 async function requestPreview(id,size,priority,signal,backup) {
   const sizes=size===1440 ? [size,compactSize(id)] : [size];
   const sources=previews[id] ? sizes.map(n=>({url:previewUrl(id,n),size:n})) : [];
-  sources.push({url:backup,size});
+  if(backup)sources.push({url:backup,size});
   for(const result of sources){
     const path=result.url;
     const buffer=await decodedImage(path,priority,signal);
@@ -274,7 +268,54 @@ async function requestPreview(id,size,priority,signal,backup) {
 }
 
 const previewLoads=new WeakMap();
+// Upgrade only covers actually on screen. One low-priority transfer at a
+// time, shared by both copies of a scrolling strip. Navigation cancels it.
+let coverObserver;
+function watchCovers(signal){
+  const pairs=new WeakMap(), visible=new Set();
+  let active=false;
+  async function pump(){
+    if(active || signal.aborted || document.hidden)return;
+    active=true;
+    try{
+      while(visible.size && !signal.aborted && !document.hidden){
+        const img=visible.values().next().value;
+        const pair=pairs.get(img);
+        for(const node of pair)visible.delete(node);
+        if(img.dataset.full || !img.isConnected)continue;
+        const id=img.dataset.key;
+        const url=src(id);
+        const ready=await decodedImage(url,'low',signal,120000);
+        if(signal.aborted || !ready)continue;
+        for(const node of pair){
+          observer?.unobserve(node);
+          node.dataset.full='true';
+          node.src=url;
+        }
+      }
+    }finally{active=false}
+  }
+  const observer='IntersectionObserver' in window ? new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      if(entry.isIntersecting)visible.add(entry.target);
+      else visible.delete(entry.target);
+    }
+    pump();
+  }):null;
+  signal.addEventListener('abort',()=>{observer?.disconnect();visible.clear()},{once:true});
+  document.addEventListener('visibilitychange',pump,{signal});
+  return (img,copy)=>{
+    const pair=copy?[img,copy]:[img];
+    for(const node of pair){
+      pairs.set(node,pair);
+      if(observer)observer.observe(node);
+      else visible.add(node);
+    }
+    if(!observer)pump();
+  };
+}
 function loadPreview(img,copy,priority,retry=true) {
+  if(img.dataset.full)return;
   const id=img.dataset.key;
   const ratio=media[id].ratio;
   const width=img.clientWidth, height=img.clientHeight;
@@ -298,8 +339,10 @@ function loadPreview(img,copy,priority,retry=true) {
       },2000);
       return;
     }
+    if(img.dataset.full)return;
     img.src=ready.url;
     if(copy)copy.src=ready.url;
+    coverObserver(img,copy);
   })();
   return request.done;
 }
@@ -403,6 +446,7 @@ function render() {
   selectedPage=next;
   pageRequests.abort();
   pageRequests=new AbortController();
+  coverObserver=watchCovers(pageRequests.signal);
   gallery?.dispose();
   gallery=null;
   disposePreview?.();
@@ -465,11 +509,16 @@ function render() {
   if(main.querySelector('.edition,.directory'))revealIndex(!!returning);
   else if(snapshot && opening?.from==='/projects')main.lastElementChild.classList.add('from-grid');
   else main.lastElementChild?.classList.add('enter');
-  const target=opening?main.querySelector('.shot img'):returning?coverFor(returning):null;
-  if(target&&returning&&!target.complete)target.loading='eager';
+  // The gallery rectangle exists synchronously even on a cold connection.
+  const target=opening?main.querySelector('.shot'):returning?coverFor(returning):null;
+  if(target && returning && snapshot){
+    target.loading='eager';
+    const key=returning.key;
+    target.src=recentPreviews.get(key)?.url || src(key);
+  }
   pictureMotion.move(snapshot,target,!!opening,connection?.from==='/photography',()=>{
     main.classList.remove('returning');
-  });
+  },gallery);
 }
 
 header.addEventListener('click',event=>{

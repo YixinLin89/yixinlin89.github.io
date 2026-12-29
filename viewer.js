@@ -106,6 +106,7 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
   }
   // Keep the interactive rectangle exactly over the uncropped image.
   function size(){
+    shot.dataset.key=ids[shown];
     const ratio=media[ids[shown]].ratio;
     const w=Math.min(stage.clientWidth,stage.clientHeight*ratio);
     if(w>0) {
@@ -115,7 +116,10 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
   }
   const resize=new ResizeObserver(size);
   resize.observe(stage);
-  let currentRequest, warmTimer, loadingOriginal=false;
+  let currentRequest, warmTimer;
+  const neighbours=new Map();
+  let firstPaint;
+  const ready=new Promise(resolve=>{firstPaint=resolve});
   const retry=document.createElement('button');
   retry.type='button';
   retry.className='picture-retry';
@@ -124,35 +128,19 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
   retry.addEventListener('click',()=>draw());
   view.querySelector('.frame-footer').append(retry);
 
-  // Neighbours use the lightweight gallery size only, and only after a pause.
-  function warmNext(token) {
+  // Keep at most the next and previous originals. Never compete with a turn.
+  function warmNeighbours(token) {
     if(ids.length<2 || navigator.connection?.saveData)return;
-    const id=ids[mod(index+1)];
-    const size=gallerySize(id);
-    if(!previews[id] || recentPreviews.get(id)?.size>=size)return;
+    const adjacent=new Set([ids[mod(index+1)],ids[mod(index-1)]]);
+    for(const id of neighbours.keys())if(!adjacent.has(id))neighbours.delete(id);
     warmTimer=setTimeout(async()=>{
-      if(disposed || token!==version || expanded || document.hidden)return;
-      const url=previewUrl(id,size);
-      const ready=await decodedImage(url,'low',currentRequest.signal);
-      if(ready && token===version && !disposed)recentPreviews.set(id,{url,size});
-    },slowMedia?1200:500);
-  }
-  async function showOriginal() {
-    const image=shot.querySelector('img');
-    if(!image || shown!==index || loadingOriginal || image.dataset.full)return;
-    const token=version;
-    loadingOriginal=true;
-    const url=src(ids[index]);
-    const ready=await decodedImage(url,'high',currentRequest.signal,120000);
-    if(disposed || token!==version)return;
-    loadingOriginal=false;
-    if(!ready){
-      if(expanded)retry.hidden=false;
-      return;
-    }
-    image.dataset.full='true';
-    image.src=url;
-    retry.hidden=true;
+      for(const id of adjacent){
+        if(disposed || token!==version || document.hidden)return;
+        if(neighbours.has(id))continue;
+        const ready=await decodedImage(src(id),'low',currentRequest.signal,120000);
+        if(ready && token===version && !disposed)neighbours.set(id,ready);
+      }
+    },slowMedia?900:350);
   }
   function setCounter(number){
     count.textContent=pad(number+1)+'  /  '+pad(ids.length);
@@ -169,11 +157,12 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     image.dataset.key=id;
     if(media[id].trim)image.dataset.trim=media[id].trim;
     if(image.getAttribute('src')===src(id))image.dataset.full='true';
-    if(old?.classList.contains('in-transit'))pictureMotion.stop();
+    if(changed && shot.classList.contains('in-transit'))pictureMotion.stop();
     shown=index;
     size();
     setCounter(shown);
     shot.replaceChildren(image);
+    firstPaint();
     if(changed && !matchMedia('(prefers-reduced-motion:reduce)').matches) {
       stage.querySelector('.outgoing')?.remove();
       old.className='outgoing shot';
@@ -192,41 +181,55 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     currentRequest?.abort();
     currentRequest=new AbortController();
     clearTimeout(warmTimer);
-    loadingOriginal=false;
     retry.hidden=true;
     view.setAttribute('aria-busy','true');
-    const targetSize=gallerySize(id);
-    const cached=recentPreviews.get(id);
-    let visible=shot.querySelector('img');
+    const visible=shot.querySelector('img');
     if(!visible){
       shown=index;
       size();
       setCounter(index);
-      // Reuse a sharp cover synchronously when it is still in memory.
-      if(cached){
-        const cover=new Image();
-        cover.src=cached.url;
-        if(cover.complete && cover.naturalWidth){
-          present(cover,id);
-          visible=cover;
-        }else cover.removeAttribute('src');
-      }
     }
-    // Keep the last completed image and its page number in place during a turn.
-    const same=visible && shown===index;
-    if(!same || (!visible.dataset.full && !(cached && cached.size>=targetSize && visible.getAttribute('src')===cached.url))){
-      const ready=await requestPreview(id,targetSize,'high',currentRequest.signal,src(id));
+    // Request the original first, including on small screens. A delayed AVIF
+    // fallback keeps slow links usable without delaying or replacing a full image.
+    const signal=currentRequest.signal;
+    const fallback=new AbortController();
+    const cancel=()=>fallback.abort();
+    signal.addEventListener('abort',cancel,{once:true});
+    let pending;
+    function hasLargeImage(){
+      const img=shot.firstElementChild;
+      return shown===index && img && (img.dataset.full || Math.max(img.naturalWidth,img.naturalHeight)>=1440);
+    }
+    async function interim(){
+      if(fallback.signal.aborted || hasLargeImage())return;
+      const preview=await requestPreview(id,1440,'auto',fallback.signal,null);
+      if(preview && !fallback.signal.aborted && token===version && !disposed &&
+          !hasLargeImage())present(preview.image,id);
+    }
+    const timer=setTimeout(()=>{pending=interim()},850);
+    const ready=(shown===index && visible?.dataset.full ? visible : neighbours.get(id)) ||
+      await decodedImage(src(id),'high',signal,120000);
+    clearTimeout(timer);
+    if(disposed || token!==version)return;
+    if(ready){
+      cancel();
+      neighbours.delete(id);
+      if(ready!==visible)present(ready,id);
+      warmNeighbours(token);
+    }else{
+      await (pending || interim());
       if(disposed || token!==version)return;
-      if(!ready){
-        view.removeAttribute('aria-busy');
-        retry.hidden=false;
-        return;
-      }
-      if(!visible?.dataset.full || !same)present(ready.image,id);
+      retry.hidden=false;
+      firstPaint();
     }
+    signal.removeEventListener('abort',cancel);
     view.removeAttribute('aria-busy');
-    if(expanded)showOriginal();
-    else warmNext(token);
+  }
+  // The exact clicked cover can remain in place while its original downloads.
+  function land(cover){
+    if(!disposed && !shot.firstElementChild && cover.dataset.key===ids[index]){
+      present(cover,ids[index]);
+    }
   }
   function step(delta){
     if(disposed||ids.length<2)return;
@@ -243,8 +246,6 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     fit.setAttribute('aria-label',on?'Close':'Enlarge');
     view.setAttribute('role',on?'dialog':'region');
     if(on){
-      clearTimeout(warmTimer);
-      showOriginal();
       focusBefore=document.activeElement;
       view.setAttribute('aria-modal','true');
       // Pause keyboard access to the rest of the page while the viewer is enlarged.
@@ -270,9 +271,11 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
   }
   function dispose(){
     disposed=true;
+    firstPaint();
     picker?.dispose();
     resize.disconnect();
     clearTimeout(warmTimer);
+    neighbours.clear();
     currentRequest?.abort();
     restore.forEach(node=>node.inert=false);
     document.body.classList.remove('focus-mode');
@@ -301,5 +304,5 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     }
   });
   draw();
-  return {step,expand,dispose,closePicker:()=>picker?.hide(),get expanded(){return expanded;}};
+  return {step,expand,dispose,land,ready,closePicker:()=>picker?.hide(),get expanded(){return expanded;}};
 }
