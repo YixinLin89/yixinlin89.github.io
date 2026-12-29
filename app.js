@@ -76,9 +76,9 @@ header.querySelectorAll('[data-language]').forEach(btn=>{
   btn.addEventListener('click',()=>useLanguage(btn.dataset.language));
 });
 function thumbnail(id, extra='', priority=false) {
-  const path=esc(src(id,true));
+  const path=tinyImage(id);
   return `<img class="${extra}" data-key="${esc(id)}" lang="${langTag()}" alt="${esc(media[id][language])}"
-    ${priority?'fetchpriority="high"':'loading="lazy"'} decoding="async" draggable="false" src="${path}">`;
+    ${priority?'fetchpriority="high"':''} decoding="async" draggable="false" src="${path}">`;
 }
 function home() {
   const spreads = homeRows.map((row,i)=>{
@@ -197,7 +197,7 @@ function videoDetail() {
       <a class="text-link" href="#/projects/${film.slug}">View project</a>
     </div>
     <div class="movie">
-      <video aria-label="Munch Machine by Yixin Lin" poster="${film.poster}" src="${film.file}" controls playsinline preload="metadata">
+      <video aria-label="Munch Machine by Yixin Lin" poster="${tinyImage(film.cover)}" src="${film.file}" controls playsinline preload="none">
         <a href="${film.file}">Open Munch Machine</a>
       </video>
       <p class="movie-fallback" hidden>Open the <a href="${film.file}" class="text-link">local MP4</a> in your video player.</p>
@@ -225,7 +225,7 @@ function profile() {
       </div>`;
   }).join('');
   return `<section class="profile"><div class="person">
-      <div class="portrait"><img src="${src('portrait')}" data-key="portrait" lang="${langTag()}" alt="${esc(media.portrait[language])}" fetchpriority="high"></div>
+      <div class="portrait"><img src="${tinyImage('portrait')}" data-key="portrait" lang="${langTag()}" alt="${esc(media.portrait[language])}" fetchpriority="high"></div>
       ${copy}
     </div></section>`;
 }
@@ -246,10 +246,81 @@ function openStills(button) {
   gallery.expand(true);
 }
 
+// Hold a complete, low-resolution image on screen while decoding the next one.
+const tinyImage=id=>previews[id] ? 'data:image/webp;base64,'+previews[id].tiny : src(id);
+const previewUrl=(id,size)=>'media/'+id+'-'+size+'.avif?v='+previews[id].version;
+const recentPreviews=new Map();
+let pageRequests=new AbortController();
+
+async function decodedImage(url,priority,signal,timeout=12000){
+  if(signal.aborted)return null;
+  const buffer=new Image();
+  buffer.decoding='async';
+  buffer.fetchPriority=priority;
+  const cancel=()=>buffer.removeAttribute('src');
+  signal.addEventListener('abort',cancel,{once:true});
+  const timer=setTimeout(cancel,timeout);
+  try {
+    buffer.src=url;
+    await buffer.decode();
+    return signal.aborted || !buffer.naturalWidth ? null : buffer;
+  } catch {return null}
+  finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort',cancel);
+  }
+}
+
+async function requestPreview(id,size,priority,signal,backup) {
+  const url=previews[id] ? previewUrl(id,size) : backup;
+  const sources=url===backup ? [url] : [url,backup];
+  for(const path of sources){
+    const buffer=await decodedImage(path,priority,signal);
+    if(signal.aborted)return null;
+    if(!buffer)continue;
+    const result={url:path,size};
+    if(!recentPreviews.has(id) || recentPreviews.get(id).size<=size)recentPreviews.set(id,result);
+    return result;
+  }
+  return null;
+}
+
+const previewLoads=new WeakMap();
+function loadPreview(img,copy,priority,retry=true) {
+  const id=img.dataset.key;
+  const ratio=media[id].ratio;
+  const width=img.clientWidth, height=img.clientHeight;
+  const display=img.classList.contains('drawing') ? Math.min(width,height*ratio) : Math.max(width,height*ratio);
+  const pixels=display / Math.min(1,ratio) * Math.min(devicePixelRatio||1,1.75);
+  const size=(id==='portrait' || pixels<=560) ? 560 : pixels<=960 ? 960 : 1440;
+  const previous=previewLoads.get(img);
+  if(previous?.size>=size)return previous.done;
+  const request={size};
+  previewLoads.set(img,request);
+  const signal=pageRequests.signal;
+  request.done=(async()=>{
+    const ready=await requestPreview(id,size,priority,signal,src(id,id!=='portrait'));
+    if(signal.aborted || !img.isConnected || previewLoads.get(img)!==request)return;
+    if(!ready){
+      previewLoads.delete(img);
+      if(retry)setTimeout(()=>{
+        if(!signal.aborted && img.isConnected && !previewLoads.has(img)){
+          loadPreview(img,copy,priority,false);
+        }
+      },2000);
+      return;
+    }
+    img.src=ready.url;
+    if(copy)copy.src=ready.url;
+  })();
+  return request.done;
+}
+
 function revealIndex(restoring=false) {
-  // A second strip makes the loop seamless. Only the originals are tab stops.
   const rows=main.querySelectorAll('.spread');
   const footer=main.querySelector('.colophon');
+  const sliding=rows.length>0;
+  const items=sliding ? rows : main.querySelectorAll('.directory > *');
   if(restoring)main.classList.add('returning');
   for(const row of rows) {
     const strip=row.querySelector('.strip');
@@ -257,6 +328,7 @@ function revealIndex(restoring=false) {
     copy.setAttribute('aria-hidden','true');
     for(const link of copy.children)link.tabIndex=-1;
     strip.after(copy);
+    row.classList.add('offscreen','loading-row');
   }
   if(restoring) {
     rows.forEach((row,i)=>{
@@ -264,72 +336,61 @@ function revealIndex(restoring=false) {
       if(animation&&rowTimes[i]!=null)animation.currentTime=rowTimes[i];
     });
   }
-  if(!('IntersectionObserver' in window))return;
-  const sliding=rows.length>0;
-  const items=sliding ? rows : main.querySelectorAll('.directory > *');
-  // Start decoding the leading preview before the first intersection callback.
-  // Other rows may load in parallel, but should never fade in ahead of it.
-  const lead=rows[0]?.querySelector('img');
-  const firstPaint=lead && !restoring ? lead.decode().catch(()=>{}) : null;
-  if(lead){
-    const originals=rows[0].querySelectorAll('.strip:first-child img');
-    const copies=rows[0].querySelectorAll('.strip:last-child img');
-    // Upgrade both copies only when the displayed size needs the extra pixels.
-    for(const [i,img] of originals.entries()){
-      img.decode().then(()=>{
-        if(!img.isConnected || img.clientWidth * devicePixelRatio <= img.naturalWidth)return;
-        const large=src(img.dataset.key);
-        img.src=large;
-        copies[i].src=large;
-      }).catch(()=>{});
-    }
+
+  function prepare(item) {
+    const originals=item.querySelectorAll(sliding?'.strip:first-child img':'.square img');
+    const copies=item.querySelectorAll('.strip[aria-hidden] img');
+    const pending=Array.from(originals,(img,i)=>{
+      const rect=img.getBoundingClientRect();
+      const visible=rect.top<innerHeight && rect.bottom>0 && rect.left<innerWidth && rect.right>0;
+      const priority=visible ? (img.fetchPriority==='high'?'high':'auto') : 'low';
+      return loadPreview(img,copies[i],priority);
+    });
+    if(sliding)Promise.all(pending).then(()=>item.classList.remove('loading-row'));
   }
-  const observer=new IntersectionObserver(entries=>{
-    for(const {target:row,isIntersecting} of entries) {
-      if(row===footer){
-        if(isIntersecting){
-          row.classList.remove('waiting');
-          row.classList.add('arrived');
-          observer.unobserve(row);
-        }
-        continue;
+  function reveal(item) {
+    item.classList.remove('waiting','offscreen');
+    if(item===footer)item.classList.add('arrived');
+  }
+  if(!('IntersectionObserver' in window)) {
+    for(const item of items){prepare(item);reveal(item)}
+    if(footer)reveal(footer);
+    return;
+  }
+
+  // The loading margin does not start animations outside the viewport.
+  const near=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(isIntersecting)prepare(target);
+    }
+  },{rootMargin:'150px 0px'});
+  const resize=new ResizeObserver(entries=>{
+    for(const {target} of entries)prepare(target);
+  });
+  const visible=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries) {
+      if(isIntersecting){
+        reveal(target);
+        if(target===footer)visible.unobserve(target);
+        else resize.observe(target);
+      }else {
+        if(sliding && target!==footer)target.classList.add('offscreen');
+        resize.unobserve(target);
       }
-      if(sliding)row.classList.toggle('offscreen',!isIntersecting);
-      if(!isIntersecting || !row.classList.contains('waiting'))continue;
-      if(firstPaint && row===rows[0]){
-        firstPaint.then(()=>{
-          if(!row.isConnected)return;
-          row.classList.remove('waiting');
-          // Warm the rest of the loop before it slides into the clipped viewport.
-          for(const img of row.querySelectorAll('img[loading="lazy"]'))img.loading='eager';
-        });
-        continue;
-      }
-      if(!sliding)observer.unobserve(row);
-      const images=Array.from(row.querySelectorAll(sliding?'.strip:first-child img':'.square img'));
-      const ready=images.map(image=> {
-        image.loading='eager';
-        return image.decode().catch(()=>{});
-      });
-      Promise.all([firstPaint,...ready]).then(()=>row.classList.remove('waiting'));
     }
   });
-  revealObserver=observer;
+  revealObserver={disconnect(){near.disconnect();visible.disconnect();resize.disconnect()}};
+  const boxes=Array.from(items,item=>item.getBoundingClientRect());
+  items.forEach((item,i)=>{
+    const inView=boxes[i].bottom>0 && boxes[i].top<innerHeight;
+    if(inView)prepare(item);
+    if(!restoring || !inView)item.classList.add('waiting');
+    visible.observe(item);
+    near.observe(item);
+  });
   if(footer) {
-    if(!(restoring && footer.getBoundingClientRect().top<innerHeight)){
-      footer.classList.add('waiting');
-      observer.observe(footer);
-    }
-  }
-  for(const item of items) {
-    const box=restoring&&item.getBoundingClientRect();
-    const visible=box && box.bottom>0 && box.top<innerHeight;
-    if(!visible)item.classList.add('waiting');
-    else if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
-      item.animate([{opacity:0},{opacity:1}],{duration:400,easing:'ease-out'});
-    }
-    if(sliding)item.classList.add('offscreen');
-    if(sliding || !visible)observer.observe(item);
+    if(!restoring || footer.getBoundingClientRect().top>=innerHeight)footer.classList.add('waiting');
+    visible.observe(footer);
   }
 }
 
@@ -352,6 +413,8 @@ function render() {
   const snapshot=pictureMotion.capture(source,!!opening);
   visit=entry;
   selectedPage=next;
+  pageRequests.abort();
+  pageRequests=new AbortController();
   gallery?.dispose();
   gallery=null;
   disposePreview?.();
@@ -386,6 +449,7 @@ function render() {
   header.classList.toggle('is-home',!section);
   main.innerHTML=content;
   if(!section)addFooter();
+  if(section==='info')loadPreview(main.querySelector('.portrait img'),null,'high');
   if(images){
     // A project cover may be an excerpt from a later page.
     const initial=entry?.from==='/projects'?0:Math.max(0,images.indexOf(entry?.key));
@@ -395,6 +459,10 @@ function render() {
   if(previewSquare)disposePreview=attachFilmPreview(previewSquare);
   const player=main.querySelector('.movie video');
   if(player) {
+    decodedImage(film.poster,'high',pageRequests.signal).then(ready=>{
+      if(ready && player.isConnected)player.poster=film.poster;
+    });
+    for(const img of main.querySelectorAll('.still img'))loadPreview(img,null,'low');
     const fallback=main.querySelector('.movie-fallback');
     const reveal=()=>{fallback.hidden=false};
     player.addEventListener('error',reveal);

@@ -27,7 +27,9 @@ function createPhotoPicker(count,ids,select){
         button.setAttribute('aria-label','Show photograph '+(i+1));
         const image=new Image();
         image.alt='';
-        image.src='media/'+id+'-thumb.webp';
+        image.src=tinyImage(id);
+        const path='media/'+id+'-thumb.webp';
+        decodedImage(path,'low',handlers.signal).then(ready=>{if(ready)image.src=path});
         button.append(image);
         button.addEventListener('click',event=>{
           select(i);
@@ -96,7 +98,6 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
   const next=view.querySelector('.next');
   let expanded=false, disposed=false, index=initial, shown=initial, version=0, finger=null, lastSwipe=-1;
   const picker=album?createPhotoPicker(count,ids,i=>{if(i!==index)step(i-index)}):null;
-  let warmed=[];
   let restore=[];
   let focusBefore=null;
   const mod=n=>(n+ids.length)%ids.length;
@@ -115,54 +116,97 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
   }
   const resize=new ResizeObserver(size);
   resize.observe(stage);
-  function preload(){
-    warmed=[];
-    if(ids.length<2)return;
-    for(const idx of new Set([mod(index+1),mod(index-1)])){
-      const image=new Image();
-      image.fetchPriority='low';
-      image.src=src(ids[idx]);
-      warmed.push(image);
-    }
+  let currentRequest, warmTimer, loadingOriginal=false;
+  const retry=document.createElement('button');
+  retry.type='button';
+  retry.className='picture-retry';
+  retry.hidden=true;
+  retry.textContent='Retry';
+  retry.addEventListener('click',()=>draw());
+  view.querySelector('.frame-footer').append(retry);
+
+  // Neighbours use the lightweight gallery size only, and only after a pause.
+  function warmNext(token) {
+    if(ids.length<2 || navigator.connection?.saveData)return;
+    const id=ids[mod(index+1)];
+    if(!previews[id] || recentPreviews.get(id)?.size>=1440)return;
+    warmTimer=setTimeout(async()=>{
+      if(disposed || token!==version || expanded || document.hidden)return;
+      const url=previewUrl(id,1440);
+      const ready=await decodedImage(url,'low',currentRequest.signal);
+      if(ready && token===version && !disposed)recentPreviews.set(id,{url,size:1440});
+    },500);
   }
-  function draw(first=false) {
+  async function showOriginal() {
+    const image=shot.querySelector('img');
+    if(!image || loadingOriginal || image.dataset.full)return;
+    const token=version;
+    loadingOriginal=true;
+    const url=src(ids[index]);
+    const ready=await decodedImage(url,'high',currentRequest.signal,30000);
+    if(disposed || token!==version)return;
+    loadingOriginal=false;
+    if(!ready){
+      if(expanded)retry.hidden=false;
+      return;
+    }
+    image.dataset.full='true';
+    image.src=url;
+    retry.hidden=true;
+  }
+  function draw() {
     const id=ids[index];
     const token=++version;
-    const target=index;
+    currentRequest?.abort();
+    currentRequest=new AbortController();
+    clearTimeout(warmTimer);
+    loadingOriginal=false;
+    retry.hidden=true;
     const image=new Image();
-    image.src=src(id);
+    const cached=recentPreviews.get(id);
+    image.src=tinyImage(id);
+    // A previous URL may have been evicted from the browser cache.
+    if(cached){
+      const held=new Image();
+      held.src=cached.url;
+      if(held.complete && held.naturalWidth)image.src=cached.url;
+      else held.removeAttribute('src');
+    }
     image.draggable=false;
     image.decoding='async';
-    function mount() {
-      if(disposed||token!==version) return;
-      image.alt=media[id][language];
-      image.lang=langTag();
-      image.dataset.key=id;
-      if(media[id].trim)image.dataset.trim=media[id].trim;
-      count.textContent=pad(target+1)+'  /  '+pad(ids.length);
-      count.setAttribute('aria-label','Image '+(target+1)+' of '+ids.length+(album?', thumbnails':''));
-      picker?.highlight(target);
-      const old=shot.querySelector('img');
-      const oldSize=shot.style.cssText;
-      shown=target;
-      size();
-      if(old && !matchMedia('(prefers-reduced-motion:reduce)').matches) {
-        stage.querySelector('.outgoing')?.remove();
-        const copy=old.cloneNode();
-        copy.className='outgoing shot';
-        copy.removeAttribute('data-key');
-        copy.alt='';
-        copy.style.cssText=oldSize+';pointer-events:none;object-fit:contain';
-        stage.prepend(copy);
-        const fade=copy.animate([{opacity:1},{opacity:0}],{duration:230,easing:'ease-out',fill:'both'});
-        fade.onfinish=()=>copy.remove();
-        image.className='changing';
-      }
-      shot.replaceChildren(image);
-      preload();
+    image.alt=media[id][language];
+    image.lang=langTag();
+    image.dataset.key=id;
+    if(media[id].trim)image.dataset.trim=media[id].trim;
+    count.textContent=pad(index+1)+'  /  '+pad(ids.length);
+    count.setAttribute('aria-label','Image '+(index+1)+' of '+ids.length+(album?', thumbnails':''));
+    picker?.highlight(index);
+    const old=shot.querySelector('img');
+    const oldSize=shot.style.cssText;
+    shown=index;
+    size();
+    if(old && !matchMedia('(prefers-reduced-motion:reduce)').matches) {
+      stage.querySelector('.outgoing')?.remove();
+      const copy=old.cloneNode();
+      copy.className='outgoing shot';
+      copy.removeAttribute('data-key');
+      copy.alt='';
+      copy.style.cssText=oldSize+';pointer-events:none;object-fit:contain';
+      stage.prepend(copy);
+      const fade=copy.animate([{opacity:1},{opacity:0}],{duration:230,easing:'ease-out',fill:'both'});
+      fade.onfinish=()=>copy.remove();
+      image.className='changing';
     }
-    if(first)mount();
-    else image.decode().then(mount,mount);
+    shot.replaceChildren(image);
+    // Update the image and counter immediately, even when the network stalls.
+    requestPreview(id,1440,'high',currentRequest.signal,src(id)).then(ready=>{
+      if(disposed || token!==version || image.dataset.full)return;
+      if(!ready){retry.hidden=false;return}
+      image.src=ready.url;
+      if(ready.url===src(id))image.dataset.full='true';
+      if(expanded)showOriginal();
+      else warmNext(token);
+    });
   }
   function step(delta){
     if(disposed||ids.length<2)return;
@@ -179,6 +223,8 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     fit.setAttribute('aria-label',on?'Close':'Enlarge');
     view.setAttribute('role',on?'dialog':'region');
     if(on){
+      clearTimeout(warmTimer);
+      showOriginal();
       focusBefore=document.activeElement;
       view.setAttribute('aria-modal','true');
       // Pause keyboard access to the rest of the page while the viewer is enlarged.
@@ -206,7 +252,8 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     disposed=true;
     picker?.dispose();
     resize.disconnect();
-    warmed=[];
+    clearTimeout(warmTimer);
+    currentRequest?.abort();
     restore.forEach(node=>node.inert=false);
     document.body.classList.remove('focus-mode');
   }
@@ -233,6 +280,6 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
       step(dx<0?1:-1);
     }
   });
-  draw(true);
+  draw();
   return {step,expand,dispose,closePicker:()=>picker?.hide(),get expanded(){return expanded;}};
 }
