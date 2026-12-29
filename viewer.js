@@ -27,7 +27,6 @@ function createPhotoPicker(count,ids,select){
         button.setAttribute('aria-label','Show photograph '+(i+1));
         const image=new Image();
         image.alt='';
-        image.src=tinyImage(id);
         const path='media/'+id+'-thumb.webp';
         decodedImage(path,'low',handlers.signal).then(ready=>{if(ready)image.src=path});
         button.append(image);
@@ -140,7 +139,7 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
   }
   async function showOriginal() {
     const image=shot.querySelector('img');
-    if(!image || loadingOriginal || image.dataset.full)return;
+    if(!image || shown!==index || loadingOriginal || image.dataset.full)return;
     const token=version;
     loadingOriginal=true;
     const url=src(ids[index]);
@@ -155,7 +154,39 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     image.src=url;
     retry.hidden=true;
   }
-  function draw() {
+  function setCounter(number){
+    count.textContent=pad(number+1)+'  /  '+pad(ids.length);
+    count.setAttribute('aria-label','Image '+(number+1)+' of '+ids.length+(album?', thumbnails':''));
+    picker?.highlight(number);
+  }
+  function present(image,id) {
+    const old=shot.querySelector('img');
+    const changed=old && shown!==index;
+    const oldSize=shot.style.cssText;
+    image.draggable=false;
+    image.alt=media[id][language];
+    image.lang=langTag();
+    image.dataset.key=id;
+    if(media[id].trim)image.dataset.trim=media[id].trim;
+    if(image.getAttribute('src')===src(id))image.dataset.full='true';
+    if(old?.classList.contains('in-transit'))pictureMotion.stop();
+    shown=index;
+    size();
+    setCounter(shown);
+    shot.replaceChildren(image);
+    if(changed && !matchMedia('(prefers-reduced-motion:reduce)').matches) {
+      stage.querySelector('.outgoing')?.remove();
+      old.className='outgoing shot';
+      old.removeAttribute('data-key');
+      old.alt='';
+      old.style.cssText=oldSize+';pointer-events:none;object-fit:contain';
+      stage.prepend(old);
+      const fade=old.animate([{opacity:1},{opacity:0}],{duration:175,easing:'ease-out',fill:'both'});
+      fade.onfinish=()=>old.remove();
+      image.className='changing';
+    }
+  }
+  async function draw() {
     const id=ids[index];
     const token=++version;
     currentRequest?.abort();
@@ -163,58 +194,39 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     clearTimeout(warmTimer);
     loadingOriginal=false;
     retry.hidden=true;
-    const image=new Image();
-    const cached=recentPreviews.get(id);
-    image.src=tinyImage(id);
-    // A previous URL may have been evicted from the browser cache.
-    if(cached){
-      const held=new Image();
-      held.src=cached.url;
-      if(held.complete && held.naturalWidth)image.src=cached.url;
-      else held.removeAttribute('src');
-    }
-    image.draggable=false;
-    image.decoding='async';
-    image.alt=media[id][language];
-    image.lang=langTag();
-    image.dataset.key=id;
-    if(media[id].trim)image.dataset.trim=media[id].trim;
-    count.textContent=pad(index+1)+'  /  '+pad(ids.length);
-    count.setAttribute('aria-label','Image '+(index+1)+' of '+ids.length+(album?', thumbnails':''));
-    picker?.highlight(index);
-    const old=shot.querySelector('img');
-    const oldSize=shot.style.cssText;
-    shown=index;
-    size();
-    if(old && !matchMedia('(prefers-reduced-motion:reduce)').matches) {
-      stage.querySelector('.outgoing')?.remove();
-      const copy=old.cloneNode();
-      copy.className='outgoing shot';
-      copy.removeAttribute('data-key');
-      copy.alt='';
-      copy.style.cssText=oldSize+';pointer-events:none;object-fit:contain';
-      stage.prepend(copy);
-      const fade=copy.animate([{opacity:1},{opacity:0}],{duration:230,easing:'ease-out',fill:'both'});
-      fade.onfinish=()=>copy.remove();
-      image.className='changing';
-    }
-    shot.replaceChildren(image);
-    // Update the image and counter immediately, even when the network stalls.
+    view.setAttribute('aria-busy','true');
     const targetSize=gallerySize(id);
-    if(cached && cached.size>=targetSize && image.getAttribute('src')===cached.url){
-      if(cached.url===src(id))image.dataset.full='true';
-      if(expanded)showOriginal();
-      else warmNext(token);
-      return;
+    const cached=recentPreviews.get(id);
+    let visible=shot.querySelector('img');
+    if(!visible){
+      shown=index;
+      size();
+      setCounter(index);
+      // Reuse a sharp cover synchronously when it is still in memory.
+      if(cached){
+        const cover=new Image();
+        cover.src=cached.url;
+        if(cover.complete && cover.naturalWidth){
+          present(cover,id);
+          visible=cover;
+        }else cover.removeAttribute('src');
+      }
     }
-    requestPreview(id,targetSize,'high',currentRequest.signal,src(id)).then(ready=>{
-      if(disposed || token!==version || image.dataset.full)return;
-      if(!ready){retry.hidden=false;return}
-      image.src=ready.url;
-      if(ready.url===src(id))image.dataset.full='true';
-      if(expanded)showOriginal();
-      else warmNext(token);
-    });
+    // Keep the last completed image and its page number in place during a turn.
+    const same=visible && shown===index;
+    if(!same || (!visible.dataset.full && !(cached && cached.size>=targetSize && visible.getAttribute('src')===cached.url))){
+      const ready=await requestPreview(id,targetSize,'high',currentRequest.signal,src(id));
+      if(disposed || token!==version)return;
+      if(!ready){
+        view.removeAttribute('aria-busy');
+        retry.hidden=false;
+        return;
+      }
+      if(!visible?.dataset.full || !same)present(ready.image,id);
+    }
+    view.removeAttribute('aria-busy');
+    if(expanded)showOriginal();
+    else warmNext(token);
   }
   function step(delta){
     if(disposed||ids.length<2)return;

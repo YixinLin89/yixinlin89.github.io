@@ -173,7 +173,7 @@ function videoDetail() {
       <a class="text-link" href="#/projects/${film.slug}">View project</a>
     </div>
     <div class="movie">
-      <video aria-label="Munch Machine by Yixin Lin" poster="${tinyImage(film.cover)}" src="${film.file}" controls playsinline preload="none">
+      <video aria-label="Munch Machine by Yixin Lin" src="${film.file}" controls playsinline preload="none">
         <a href="${film.file}">Open Munch Machine</a>
       </video>
       <p class="movie-fallback" hidden>Open the <a href="${film.file}" class="text-link">local MP4</a> in your video player.</p>
@@ -201,7 +201,7 @@ function profile() {
       </div>`;
   }).join('');
   return `<section class="profile"><div class="person">
-      <div class="portrait"><img src="${tinyImage('portrait')}" data-key="portrait" lang="${langTag()}" alt="${esc(media.portrait[language])}" fetchpriority="high"></div>
+      <div class="portrait"><img data-key="portrait" lang="${langTag()}" alt="${esc(media.portrait[language])}" fetchpriority="high"></div>
       ${copy}
     </div></section>`;
 }
@@ -222,7 +222,7 @@ function openStills(button) {
   gallery.expand(true);
 }
 
-// Hold a complete, low-resolution image on screen while decoding the next one.
+// Reserve the layout, then display only complete, decoded photographs.
 const previewUrl=(id,size)=>'media/'+id+'-'+size+'.avif?v='+previews[id].version;
 const recentPreviews=new Map();
 let pageRequests=new AbortController();
@@ -268,7 +268,7 @@ async function requestPreview(id,size,priority,signal,backup) {
     if(signal.aborted)return null;
     if(!buffer)continue;
     if(!recentPreviews.has(id) || recentPreviews.get(id).size<=result.size)recentPreviews.set(id,result);
-    return result;
+    return {...result,image:buffer};
   }
   return null;
 }
@@ -435,7 +435,6 @@ function render() {
     else anchor.removeAttribute('aria-current');
   }
   header.classList.toggle('is-home',!section);
-  const firstPaint=!section && !!main.querySelector('.early-home');
   main.innerHTML=content;
   if(!section)addFooter();
   if(section==='info')loadPreview(main.querySelector('.portrait img'),null,'high');
@@ -463,7 +462,7 @@ function render() {
   const y=fromDetail&&!slug ? scrollMemory.get(selectedPage)||0 : 0;
   if(previous)main.focus({preventScroll:true});
   window.scrollTo(0,y);
-  if(main.querySelector('.edition,.directory'))revealIndex(!!returning || firstPaint);
+  if(main.querySelector('.edition,.directory'))revealIndex(!!returning);
   else if(snapshot && opening?.from==='/projects')main.lastElementChild.classList.add('from-grid');
   else main.lastElementChild?.classList.add('enter');
   const target=opening?main.querySelector('.shot img'):returning?coverFor(returning):null;

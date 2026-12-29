@@ -27,14 +27,14 @@ const pictureMotion=(()=>{
     ].map(v=>(Math.max(0,v)*100)+'%').join(' ')+')'};
   }
   function capture(image,opening){
-    if(!image||!supported())return null;
+    if(!image?.naturalWidth || !image.complete || !supported())return null;
     const from=frame(image);
     if(!from)return null;
     const fading=[];
     if(opening){
       // Only copy images intersecting the viewport, not the whole scrolling page.
       for(const other of main.querySelectorAll('.plate img,.directory .square img')){
-        if(other===image || !other.complete)continue;
+        if(other===image || !other.complete || !other.naturalWidth)continue;
         const bounds=frame(other);
         if(bounds)fading.push([other,bounds]);
       }
@@ -53,7 +53,7 @@ const pictureMotion=(()=>{
     return img;
   }
   function move(snapshot,target,opening,photo,release){
-    const to=snapshot&&frame(target);
+    const to=snapshot && target?.getAttribute('src') && frame(target);
     if(!to || !supported()){release();return;}
     const {from,source,src:preview,fading}=snapshot;
     const transient=[];

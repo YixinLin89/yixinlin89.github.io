@@ -1,12 +1,9 @@
 'use strict';
 
-// Shared by the live app and the static first rows embedded at publish time.
 const esc = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-const tinyImage=id=>previews[id] ? 'data:image/webp;base64,'+previews[id].tiny : src(id);
 function thumbnail(id, extra='', priority=false) {
-  const path=tinyImage(id);
   return `<img class="${extra}" data-key="${esc(id)}" lang="${langTag()}" alt="${esc(media[id][language])}"
-    ${priority?'fetchpriority="high"':''} decoding="async" draggable="false" src="${path}">`;
+    ${priority?'fetchpriority="high"':''} decoding="async" draggable="false">`;
 }
 function home(rows=homeRows) {
   const spreads = rows.map((row,i)=>{
