@@ -41,37 +41,43 @@ const pictureMotion=(()=>{
     }
     return {from,source:image,fading};
   }
-  function layer(img,box,kind){
+  function layer(overlay,img,box,kind){
     // Move already decoded nodes. A second request for the same URL may
     // miss the browser cache, especially on a cold or revalidated page.
-    img.className=kind;
+    img.className='';
     img.alt='';
     img.setAttribute('aria-hidden','true');
     img.removeAttribute('data-trim');
-    img.style.width=box.w+'px';
-    img.style.height=box.h+'px';
-    document.body.append(img);
-    return img;
+    const frame=document.createElement('div');
+    frame.className=kind;
+    frame.style.width=box.w+'px';
+    frame.style.height=box.h+'px';
+    img.removeAttribute('style');
+    frame.dataset.key=img.dataset.key;
+    frame.append(img);
+    overlay.append(frame);
+    return frame;
   }
   function move(snapshot,target,opening,photo,release,viewer){
     const to=snapshot && target && frame(target);
     if(!to || !supported()){release();return;}
     const {from,source,fading}=snapshot;
-    const transient=[];
+    const overlay=document.createElement('div');
+    overlay.className='picture-transition';
+    overlay.setAttribute('aria-hidden','true');
+    document.body.append(overlay);
     const place=(b,base)=>({
       transform:'translate3d('+b.x+'px,'+b.y+'px,0) scale('+b.w/base.w+','+b.h/base.h+')',
       clipPath:b.clipPath
     });
     for(const [other,bounds] of fading){
-      const ghost=layer(other,bounds,'fading-plate');
+      const ghost=layer(overlay,other,bounds,'fading-plate');
       Object.assign(ghost.style,place(bounds,bounds));
       const fade=ghost.animate([{opacity:1},{opacity:0}],{duration:260,easing:'ease-out',fill:'forwards'});
       fade.onfinish=()=>ghost.remove();
-      transient.push(ghost);
     }
     const changed=source.dataset.key!==target.dataset.key;
-    const flying=layer(source,to,'image-flight');
-    transient.push(flying);
+    const flying=layer(overlay,source,to,'image-flight');
     target.classList.add('in-transit');
     const duration=opening ? (photo?840:620) : 540;
     const timing={duration,easing:'cubic-bezier(.42,0,.12,1)',fill:'both'};
@@ -90,8 +96,7 @@ const pictureMotion=(()=>{
       const w=to.w*scale,h=to.h*scale;
       const first={x:from.x+(from.w-w)/2,y:from.y+(from.h-h)/2,w,h,
         clipPath:'inset('+(50*(1-from.h/h))+'% '+(50*(1-from.w/w))+'%)'};
-      const cover=layer(target.cloneNode(),to,'image-flight');
-      transient.push(cover);
+      const cover=layer(overlay,target.cloneNode(),to,'image-flight');
       travel.effect.setKeyframes([start,{...start,opacity:0,offset:.33},{...start,opacity:0}]);
       cover.animate([place(first,to),end],timing);
       cover.animate([{opacity:0},{opacity:1}],{duration:200,fill:'both'});
@@ -108,13 +113,12 @@ const pictureMotion=(()=>{
       if(finish!==cleanup)return;
       finish=null;
       target.classList.remove('in-transit');
-      for(const el of transient)el.remove();
+      // Only the temporary frame has animated viewport coordinates. The
+      // decoded picture can move straight into the gallery's local layout.
+      overlay.remove();
       if(opening && !changed){
-        for(const animation of flying.getAnimations())animation.cancel();
-        flying.removeAttribute('style');
-        flying.removeAttribute('aria-hidden');
-        flying.className='';
-        viewer.land(flying);
+        source.removeAttribute('aria-hidden');
+        viewer.land(source);
       }
       release();
     };

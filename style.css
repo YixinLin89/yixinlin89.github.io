@@ -412,11 +412,15 @@ img[data-trim="plan-edge"] { clip-path:inset(calc(.06% + 1px) calc(.5% + 1px) ca
 .timeline dt { white-space:nowrap; font-variant-numeric:tabular-nums }
 
 /* One uncropped photograph moves behind an animated rectangular aperture. */
+.picture-transition {
+  position:fixed; inset:0; z-index:9; pointer-events:none; overflow:hidden; contain:strict;
+}
 .image-flight,.fading-plate {
-  position:fixed; left:0; top:0; pointer-events:none; z-index:8;
+  position:absolute; left:0; top:0; pointer-events:none; z-index:8;
   max-width:none; transform-origin:0 0; will-change:transform,clip-path;
 }
 .image-flight { z-index:9 }
+.picture-transition img { width:100%; height:100%; display:block }
 .in-transit { visibility:hidden }
 /* The trail has its own tone, independent of the solid black pointer. */
 .masthead,main { user-select:none }
