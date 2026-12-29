@@ -135,6 +135,8 @@ main { padding-inline:var(--edge); min-height:calc(100svh - var(--head)) }
   to { transform:translate3d(calc(-50% - var(--gap) / 2),0,0) }
 }
 .spread:nth-child(even) .track { animation-direction:reverse }
+.early-home .track { animation:none }
+@media (min-width:666px) { .early-home .spread:nth-child(n+3) .track { width:100% } }
 .returning .track,.spread.offscreen .track,.spread.waiting .track,.spread.loading-row .track,.spread:active .track { animation-play-state:paused }
 @media(hover:hover) {
   .spread:has(.plate:hover) .track { animation-play-state:paused }

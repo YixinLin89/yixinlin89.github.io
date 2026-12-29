@@ -4,7 +4,6 @@ const main = document.querySelector('main');
 const header = document.querySelector('.masthead');
 const root = document.documentElement;
 const pad = n => String(n).padStart(2,'0');
-const esc = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 let language = 'en';
 const langTag = () => language==='zh' ? 'zh-CN' : 'en';
 const paragraphs = text => text.split('\n\n').map(p=>'<p>'+esc(p)+'</p>').join('');
@@ -75,29 +74,6 @@ function useLanguage(next) {
 header.querySelectorAll('[data-language]').forEach(btn=>{
   btn.addEventListener('click',()=>useLanguage(btn.dataset.language));
 });
-function thumbnail(id, extra='', priority=false) {
-  const path=tinyImage(id);
-  return `<img class="${extra}" data-key="${esc(id)}" lang="${langTag()}" alt="${esc(media[id][language])}"
-    ${priority?'fetchpriority="high"':''} decoding="async" draggable="false" src="${path}">`;
-}
-function home() {
-  const spreads = homeRows.map((row,i)=>{
-    const plates=row.map(([id,ratio],j)=>{
-      const project=projects[Number(id.split('-')[0])-1];
-      const drawing=['3-20','4-9','5-12','6-2','6-3'].includes(id);
-      const crop=id.startsWith('2-f')?'scene':drawing?'drawing':'';
-      const mobileRatio=crop==='scene'?1.77:media[id].ratio;
-      return `<a class="plate${ratio<.8?' mobile-portrait':''}" aria-label="${esc(project.title)}"
-          href="#/projects/${project.slug}" style="--ratio:${ratio};--mobile-ratio:${mobileRatio}">
-          ${thumbnail(id,crop,i===0 && j<3)}</a>`;
-    }).join('');
-    const mobileLap=row.reduce((total,[,ratio])=>total+ratio,0)*8.8;
-    return `<div class="spread" style="--mobile-lap:${mobileLap.toFixed(2)}s">
-      <div class="track"><div class="strip">${plates}</div></div>
-    </div>`;
-  }).join('');
-  return `<h1 class="sr-only">YixinLin</h1><div class="edition">${spreads}</div>`;
-}
 function fields(entries) {
   return '<dl class="fields">'+entries.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')+'</dl>';
 }
@@ -247,12 +223,21 @@ function openStills(button) {
 }
 
 // Hold a complete, low-resolution image on screen while decoding the next one.
-const tinyImage=id=>previews[id] ? 'data:image/webp;base64,'+previews[id].tiny : src(id);
 const previewUrl=(id,size)=>'media/'+id+'-'+size+'.avif?v='+previews[id].version;
 const recentPreviews=new Map();
 let pageRequests=new AbortController();
 
-async function decodedImage(url,priority,signal,timeout=12000){
+// A slow connection can still deliver a perfectly good image. Stop obsolete
+// requests immediately on navigation, but leave active downloads time to finish.
+let slowMedia=location.protocol!=='file:' && performance.now()>4000;
+function compactSize(id){return previews[id]?.compact || 960}
+function gallerySize(id){
+  const connection=navigator.connection;
+  const smaller=innerWidth<=700 || slowMedia || connection?.saveData ||
+    ['slow-2g','2g','3g'].includes(connection?.effectiveType);
+  return smaller ? compactSize(id) : 1440;
+}
+async function decodedImage(url,priority,signal,timeout=60000){
   if(signal.aborted)return null;
   const buffer=new Image();
   buffer.decoding='async';
@@ -260,9 +245,11 @@ async function decodedImage(url,priority,signal,timeout=12000){
   const cancel=()=>buffer.removeAttribute('src');
   signal.addEventListener('abort',cancel,{once:true});
   const timer=setTimeout(cancel,timeout);
+  const started=performance.now();
   try {
     buffer.src=url;
     await buffer.decode();
+    if(!signal.aborted && performance.now()-started>3500)slowMedia=true;
     return signal.aborted || !buffer.naturalWidth ? null : buffer;
   } catch {return null}
   finally {
@@ -272,14 +259,15 @@ async function decodedImage(url,priority,signal,timeout=12000){
 }
 
 async function requestPreview(id,size,priority,signal,backup) {
-  const url=previews[id] ? previewUrl(id,size) : backup;
-  const sources=url===backup ? [url] : [url,backup];
-  for(const path of sources){
+  const sizes=size===1440 ? [size,compactSize(id)] : [size];
+  const sources=previews[id] ? sizes.map(n=>({url:previewUrl(id,n),size:n})) : [];
+  sources.push({url:backup,size});
+  for(const result of sources){
+    const path=result.url;
     const buffer=await decodedImage(path,priority,signal);
     if(signal.aborted)return null;
     if(!buffer)continue;
-    const result={url:path,size};
-    if(!recentPreviews.has(id) || recentPreviews.get(id).size<=size)recentPreviews.set(id,result);
+    if(!recentPreviews.has(id) || recentPreviews.get(id).size<=result.size)recentPreviews.set(id,result);
     return result;
   }
   return null;
@@ -447,6 +435,7 @@ function render() {
     else anchor.removeAttribute('aria-current');
   }
   header.classList.toggle('is-home',!section);
+  const firstPaint=!section && !!main.querySelector('.early-home');
   main.innerHTML=content;
   if(!section)addFooter();
   if(section==='info')loadPreview(main.querySelector('.portrait img'),null,'high');
@@ -474,7 +463,7 @@ function render() {
   const y=fromDetail&&!slug ? scrollMemory.get(selectedPage)||0 : 0;
   if(previous)main.focus({preventScroll:true});
   window.scrollTo(0,y);
-  if(main.querySelector('.edition,.directory'))revealIndex(!!returning);
+  if(main.querySelector('.edition,.directory'))revealIndex(!!returning || firstPaint);
   else if(snapshot && opening?.from==='/projects')main.lastElementChild.classList.add('from-grid');
   else main.lastElementChild?.classList.add('enter');
   const target=opening?main.querySelector('.shot img'):returning?coverFor(returning):null;

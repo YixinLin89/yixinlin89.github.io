@@ -129,13 +129,14 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
   function warmNext(token) {
     if(ids.length<2 || navigator.connection?.saveData)return;
     const id=ids[mod(index+1)];
-    if(!previews[id] || recentPreviews.get(id)?.size>=1440)return;
+    const size=gallerySize(id);
+    if(!previews[id] || recentPreviews.get(id)?.size>=size)return;
     warmTimer=setTimeout(async()=>{
       if(disposed || token!==version || expanded || document.hidden)return;
-      const url=previewUrl(id,1440);
+      const url=previewUrl(id,size);
       const ready=await decodedImage(url,'low',currentRequest.signal);
-      if(ready && token===version && !disposed)recentPreviews.set(id,{url,size:1440});
-    },500);
+      if(ready && token===version && !disposed)recentPreviews.set(id,{url,size});
+    },slowMedia?1200:500);
   }
   async function showOriginal() {
     const image=shot.querySelector('img');
@@ -143,7 +144,7 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     const token=version;
     loadingOriginal=true;
     const url=src(ids[index]);
-    const ready=await decodedImage(url,'high',currentRequest.signal,30000);
+    const ready=await decodedImage(url,'high',currentRequest.signal,120000);
     if(disposed || token!==version)return;
     loadingOriginal=false;
     if(!ready){
@@ -199,7 +200,14 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     }
     shot.replaceChildren(image);
     // Update the image and counter immediately, even when the network stalls.
-    requestPreview(id,1440,'high',currentRequest.signal,src(id)).then(ready=>{
+    const targetSize=gallerySize(id);
+    if(cached && cached.size>=targetSize && image.getAttribute('src')===cached.url){
+      if(cached.url===src(id))image.dataset.full='true';
+      if(expanded)showOriginal();
+      else warmNext(token);
+      return;
+    }
+    requestPreview(id,targetSize,'high',currentRequest.signal,src(id)).then(ready=>{
       if(disposed || token!==version || image.dataset.full)return;
       if(!ready){retry.hidden=false;return}
       image.src=ready.url;
