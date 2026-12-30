@@ -225,6 +225,7 @@ function openStills(button) {
 // Reserve the layout, then display only complete, decoded photographs.
 const previewUrl=(id,size)=>'media/'+id+'-'+size+'.avif?v='+previews[id].version;
 const recentPreviews=new Map();
+const desktopCovers=matchMedia('(min-width:760px) and (any-pointer:fine)');
 let pageRequests=new AbortController();
 
 // A slow connection can still deliver a perfectly good image. Stop obsolete
@@ -252,10 +253,12 @@ async function decodedImage(url,priority,signal,timeout=60000){
   }
 }
 
-async function requestPreview(id,size,priority,signal,backup) {
-  const sizes=size===1440 ? [size,compactSize(id)] : [size];
-  const sources=previews[id] ? sizes.map(n=>({url:previewUrl(id,n),size:n})) : [];
-  if(backup)sources.push({url:backup,size});
+async function requestPreview(id,size,priority,signal,backup,desktop=false) {
+  const sizes=!desktop && size===1440 ? [size,compactSize(id)] : [size];
+  const sources=previews[id] && Number.isFinite(size)
+    ? sizes.map(n=>({url:previewUrl(id,n),size:n})) : [];
+  if(backup)sources.push({url:backup,size:desktop?Infinity:size});
+  if(desktop && size===Infinity && previews[id])sources.push({url:previewUrl(id,2048),size:2048});
   for(const result of sources){
     const path=result.url;
     const buffer=await decodedImage(path,priority,signal);
@@ -268,8 +271,8 @@ async function requestPreview(id,size,priority,signal,backup) {
 }
 
 const previewLoads=new WeakMap();
-// Upgrade only covers actually on screen. One low-priority transfer at a
-// time, shared by both copies of a scrolling strip. Navigation cancels it.
+// On touch screens upgrade visible previews one at a time. Both copies
+// of a scrolling strip share the same request.
 let coverObserver;
 function watchCovers(signal){
   const pairs=new WeakMap(), visible=new Set();
@@ -282,11 +285,11 @@ function watchCovers(signal){
         const img=visible.values().next().value;
         const pair=pairs.get(img);
         for(const node of pair)visible.delete(node);
-        if(img.dataset.full || !img.isConnected)continue;
+        if(img.dataset.full || !img.isConnected || (desktopCovers.matches && img.closest('.plate,.tile')))continue;
         const id=img.dataset.key;
         const url=src(id);
         const ready=await decodedImage(url,'low',signal,120000);
-        if(signal.aborted || !ready)continue;
+        if(signal.aborted || !ready || (desktopCovers.matches && img.closest('.plate,.tile')))continue;
         for(const node of pair){
           observer?.unobserve(node);
           node.dataset.full='true';
@@ -320,15 +323,26 @@ function loadPreview(img,copy,priority,retry=true) {
   const ratio=media[id].ratio;
   const width=img.clientWidth, height=img.clientHeight;
   const display=img.classList.contains('drawing') ? Math.min(width,height*ratio) : Math.max(width,height*ratio);
-  const pixels=display / Math.min(1,ratio) * Math.min(devicePixelRatio||1,1.75);
-  const size=(id==='portrait' || pixels<=560) ? 560 : pixels<=960 ? 960 : 1440;
+  // Cover crops can show only part of a wide or tall image. Size the file
+  // for the entire rendered picture including its cropped edges.
+  const desktop=desktopCovers.matches && !!img.closest('.plate,.tile');
+  const longEdge=display / Math.min(1,ratio);
+  const density=devicePixelRatio||1;
+  const pixels=longEdge * (desktop ? Math.max(1.15,density) : Math.min(density,1.75));
+  let size;
+  if(desktop){
+    size=[960,1440,2048].find(edge=>edge>=pixels) || Infinity;
+  }else{
+    size=(id==='portrait' || pixels<=560) ? 560 : pixels<=960 ? 960 : 1440;
+  }
   const previous=previewLoads.get(img);
-  if(previous?.size>=size)return previous.done;
-  const request={size};
+  if(previous?.desktop===desktop && previous.size>=size)return previous.done;
+  const request={size,desktop};
   previewLoads.set(img,request);
   const signal=pageRequests.signal;
   request.done=(async()=>{
-    const ready=await requestPreview(id,size,priority,signal,src(id,id!=='portrait'));
+    const backup=src(id,!desktop && id!=='portrait');
+    const ready=await requestPreview(id,size,priority,signal,backup,desktop);
     if(signal.aborted || !img.isConnected || previewLoads.get(img)!==request)return;
     if(!ready){
       previewLoads.delete(img);
@@ -342,7 +356,7 @@ function loadPreview(img,copy,priority,retry=true) {
     if(img.dataset.full)return;
     img.src=ready.url;
     if(copy)copy.src=ready.url;
-    coverObserver(img,copy);
+    if(!desktop)coverObserver(img,copy);
   })();
   return request.done;
 }
@@ -371,13 +385,22 @@ function revealIndex(restoring=false) {
   function prepare(item) {
     const originals=item.querySelectorAll(sliding?'.strip:first-child img':'.square img');
     const copies=item.querySelectorAll('.strip[aria-hidden] img');
-    const pending=Array.from(originals,(img,i)=>{
+    const pending=[];
+    const inView=img=>{
       const rect=img.getBoundingClientRect();
-      const visible=rect.top<innerHeight && rect.bottom>0 && rect.left<innerWidth && rect.right>0;
+      return rect.top<innerHeight && rect.bottom>0 && rect.left<innerWidth && rect.right>0;
+    };
+    for(const [i,img] of originals.entries()){
+      const copy=copies[i];
+      const visible=inView(img) || (copy && inView(copy));
       const priority=visible ? (img.fetchPriority==='high'?'high':'auto') : 'low';
-      return loadPreview(img,copies[i],priority);
-    });
-    if(sliding)Promise.all(pending).then(()=>item.classList.remove('loading-row'));
+      const loading=loadPreview(img,copy,priority);
+      if(visible || !desktopCovers.matches)pending.push(loading);
+    }
+    // A distant panel must not hold a fully decoded visible row still.
+    if(sliding && pending.length && item.classList.contains('loading-row')){
+      Promise.all(pending).then(()=>item.classList.remove('loading-row'));
+    }
   }
   function reveal(item) {
     item.classList.remove('waiting','offscreen');

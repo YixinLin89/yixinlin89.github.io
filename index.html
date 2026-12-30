@@ -147,6 +147,7 @@ main { padding-inline:var(--edge); min-height:calc(100svh - var(--head)) }
 main img:not([src]) { visibility:hidden }
 .returning .track,.spread.offscreen .track,.spread.waiting .track,.spread.loading-row .track,.spread:active .track { animation-play-state:paused }
 @media(hover:hover) {
+  .spread { contain:paint }
   .spread:has(.plate:hover) .track { animation-play-state:paused }
 }
 .spread:has(.plate:focus-visible) .track { animation:none }
@@ -3127,7 +3128,7 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     }
     async function interim(){
       if(fallback.signal.aborted || hasLargeImage())return;
-      const preview=await requestPreview(id,1440,'auto',fallback.signal,null);
+      const preview=await requestPreview(id,1440,'auto',fallback.signal,null,desktopCovers.matches);
       if(preview && !fallback.signal.aborted && token===version && !disposed &&
           !hasLargeImage())present(preview.image,id);
     }
@@ -3249,12 +3250,14 @@ function installPointer() {
   const trail=[], points=[];
   let word=-1, last=-Infinity, frame=0, horizontal=40;
   let enabled=false, x=-50, y=-50, press=null;
+  let cursorFrame=0, hoverTarget=null, lastDrawnPoint=null;
   let videoActive=inVideoFullscreen();
 
   function clearTrail(){
     cancelAnimationFrame(frame);
     frame=0;
     points.length=0;
+    lastDrawnPoint=null;
     last=-Infinity;
     for(const el of trail)el.hidden=true;
   }
@@ -3269,19 +3272,23 @@ function installPointer() {
     if(!points.length || now-last>=lifetime){clearTrail();return;}
     let j=points.length-1;
     const head=points[j];
+    const moved=head!==lastDrawnPoint;
+    lastDrawnPoint=head;
     for(let n=0;n<maxWords;n++){
       const el=trail[n];
       const s=head.s-.78-n;
       while(j>0&&points[j-1].s>s)j--;
-      if(!j || s<0){el.hidden=true;continue;}
+      if(!j || s<0){if(!el.hidden)el.hidden=true;continue;}
       const a=points[j-1], b=points[j];
       const t=(s-a.s)/(b.s-a.s);
       const age=Math.max(0,now-(a.time+(b.time-a.time)*t))/lifetime;
-      if(age>=1){el.hidden=true;continue;}
-      const left=a.x+(b.x-a.x)*t, top=a.y+(b.y-a.y)*t;
+      if(age>=1){if(!el.hidden)el.hidden=true;continue;}
       const fade=1-age*age*(3-2*age);
-      el.hidden=false;
-      el.style.transform='translate3d('+left+'px,'+top+'px,0) translate(-50%,-50%)';
+      if(moved){
+        const left=a.x+(b.x-a.x)*t, top=a.y+(b.y-a.y)*t;
+        if(el.hidden)el.hidden=false;
+        el.style.transform='translate3d('+left+'px,'+top+'px,0) translate(-50%,-50%)';
+      }
       el.style.opacity=(.92-.10*n)*fade*Math.min(1,.18+s*3);
     }
     frame=requestAnimationFrame(drawTrail);
@@ -3311,18 +3318,31 @@ function installPointer() {
     if(!frame)frame=requestAnimationFrame(drawTrail);
   }
   function hide(){
+    cancelAnimationFrame(cursorFrame);
+    cursorFrame=0;
+    hoverTarget=null;
     root.classList.remove('mouse-on');
     enabled=false;
     clear();
   }
-  function update(target){
+  // Preserve the mouse path for the lettering, but read gallery geometry
+  // and write the cursor transform only once per display frame.
+  function paintCursor(){
+    cursorFrame=0;
+    const target=hoverTarget?.isConnected ? hoverTarget : document.elementFromPoint(x,y);
     const shot=target?.closest('[data-turn]');
-    pointer.classList.toggle('flip',Boolean(shot));
     const rect=shot?.getBoundingClientRect();
+    pointer.style.transform='translate3d('+(x-12)+'px,'+(y-12)+'px,0)';
+    pointer.classList.toggle('flip',Boolean(shot));
     pointer.classList.toggle('back',!!rect && x<rect.left+rect.width/2);
   }
+  function queueCursor(target){
+    if(!enabled)return;
+    hoverTarget=target;
+    if(!cursorFrame)cursorFrame=requestAnimationFrame(paintCursor);
+  }
   function refresh(){
-    if(enabled)update(document.elementFromPoint(x,y));
+    queueCursor(null);
   }
   window.addEventListener('pointermove',event=>{
     if(videoActive||event.pointerType!=='mouse'){if(enabled)hide();return;}
@@ -3331,8 +3351,7 @@ function installPointer() {
       root.classList.add('mouse-on');
     }
     x=event.clientX; y=event.clientY;
-    pointer.style.transform='translate3d('+(x-12)+'px,'+(y-12)+'px,0)';
-    update(event.target);
+    queueCursor(event.target);
     if(press && Math.hypot(x-press.x,y-press.y)>7)press.moved=true;
     trace(performance.now());
   },{passive:true});
@@ -3357,7 +3376,7 @@ function installPointer() {
     }
     press=null;
   },true);
-  document.addEventListener('pointerover',e=>{if(enabled)update(e.target)});
+  document.addEventListener('pointerover',e=>queueCursor(e.target));
   window.addEventListener('blur',hide);
   window.addEventListener('scroll',refresh,{passive:true});
   function syncFullscreen(event){
@@ -3371,7 +3390,7 @@ function installPointer() {
     document.addEventListener(type,syncFullscreen,true);
   }
   quiet.addEventListener('change',clear);
-  return ()=>{clear();requestAnimationFrame(refresh)};
+  return ()=>{clear();refresh()};
 }
 </script>
 <script>'use strict';
@@ -3743,6 +3762,7 @@ function openStills(button) {
 // Reserve the layout, then display only complete, decoded photographs.
 const previewUrl=(id,size)=>'media/'+id+'-'+size+'.avif?v='+previews[id].version;
 const recentPreviews=new Map();
+const desktopCovers=matchMedia('(min-width:760px) and (any-pointer:fine)');
 let pageRequests=new AbortController();
 
 // A slow connection can still deliver a perfectly good image. Stop obsolete
@@ -3770,10 +3790,12 @@ async function decodedImage(url,priority,signal,timeout=60000){
   }
 }
 
-async function requestPreview(id,size,priority,signal,backup) {
-  const sizes=size===1440 ? [size,compactSize(id)] : [size];
-  const sources=previews[id] ? sizes.map(n=>({url:previewUrl(id,n),size:n})) : [];
-  if(backup)sources.push({url:backup,size});
+async function requestPreview(id,size,priority,signal,backup,desktop=false) {
+  const sizes=!desktop && size===1440 ? [size,compactSize(id)] : [size];
+  const sources=previews[id] && Number.isFinite(size)
+    ? sizes.map(n=>({url:previewUrl(id,n),size:n})) : [];
+  if(backup)sources.push({url:backup,size:desktop?Infinity:size});
+  if(desktop && size===Infinity && previews[id])sources.push({url:previewUrl(id,2048),size:2048});
   for(const result of sources){
     const path=result.url;
     const buffer=await decodedImage(path,priority,signal);
@@ -3786,8 +3808,8 @@ async function requestPreview(id,size,priority,signal,backup) {
 }
 
 const previewLoads=new WeakMap();
-// Upgrade only covers actually on screen. One low-priority transfer at a
-// time, shared by both copies of a scrolling strip. Navigation cancels it.
+// On touch screens upgrade visible previews one at a time. Both copies
+// of a scrolling strip share the same request.
 let coverObserver;
 function watchCovers(signal){
   const pairs=new WeakMap(), visible=new Set();
@@ -3800,11 +3822,11 @@ function watchCovers(signal){
         const img=visible.values().next().value;
         const pair=pairs.get(img);
         for(const node of pair)visible.delete(node);
-        if(img.dataset.full || !img.isConnected)continue;
+        if(img.dataset.full || !img.isConnected || (desktopCovers.matches && img.closest('.plate,.tile')))continue;
         const id=img.dataset.key;
         const url=src(id);
         const ready=await decodedImage(url,'low',signal,120000);
-        if(signal.aborted || !ready)continue;
+        if(signal.aborted || !ready || (desktopCovers.matches && img.closest('.plate,.tile')))continue;
         for(const node of pair){
           observer?.unobserve(node);
           node.dataset.full='true';
@@ -3838,15 +3860,26 @@ function loadPreview(img,copy,priority,retry=true) {
   const ratio=media[id].ratio;
   const width=img.clientWidth, height=img.clientHeight;
   const display=img.classList.contains('drawing') ? Math.min(width,height*ratio) : Math.max(width,height*ratio);
-  const pixels=display / Math.min(1,ratio) * Math.min(devicePixelRatio||1,1.75);
-  const size=(id==='portrait' || pixels<=560) ? 560 : pixels<=960 ? 960 : 1440;
+  // Cover crops can show only part of a wide or tall image. Size the file
+  // for the entire rendered picture including its cropped edges.
+  const desktop=desktopCovers.matches && !!img.closest('.plate,.tile');
+  const longEdge=display / Math.min(1,ratio);
+  const density=devicePixelRatio||1;
+  const pixels=longEdge * (desktop ? Math.max(1.15,density) : Math.min(density,1.75));
+  let size;
+  if(desktop){
+    size=[960,1440,2048].find(edge=>edge>=pixels) || Infinity;
+  }else{
+    size=(id==='portrait' || pixels<=560) ? 560 : pixels<=960 ? 960 : 1440;
+  }
   const previous=previewLoads.get(img);
-  if(previous?.size>=size)return previous.done;
-  const request={size};
+  if(previous?.desktop===desktop && previous.size>=size)return previous.done;
+  const request={size,desktop};
   previewLoads.set(img,request);
   const signal=pageRequests.signal;
   request.done=(async()=>{
-    const ready=await requestPreview(id,size,priority,signal,src(id,id!=='portrait'));
+    const backup=src(id,!desktop && id!=='portrait');
+    const ready=await requestPreview(id,size,priority,signal,backup,desktop);
     if(signal.aborted || !img.isConnected || previewLoads.get(img)!==request)return;
     if(!ready){
       previewLoads.delete(img);
@@ -3860,7 +3893,7 @@ function loadPreview(img,copy,priority,retry=true) {
     if(img.dataset.full)return;
     img.src=ready.url;
     if(copy)copy.src=ready.url;
-    coverObserver(img,copy);
+    if(!desktop)coverObserver(img,copy);
   })();
   return request.done;
 }
@@ -3889,13 +3922,22 @@ function revealIndex(restoring=false) {
   function prepare(item) {
     const originals=item.querySelectorAll(sliding?'.strip:first-child img':'.square img');
     const copies=item.querySelectorAll('.strip[aria-hidden] img');
-    const pending=Array.from(originals,(img,i)=>{
+    const pending=[];
+    const inView=img=>{
       const rect=img.getBoundingClientRect();
-      const visible=rect.top<innerHeight && rect.bottom>0 && rect.left<innerWidth && rect.right>0;
+      return rect.top<innerHeight && rect.bottom>0 && rect.left<innerWidth && rect.right>0;
+    };
+    for(const [i,img] of originals.entries()){
+      const copy=copies[i];
+      const visible=inView(img) || (copy && inView(copy));
       const priority=visible ? (img.fetchPriority==='high'?'high':'auto') : 'low';
-      return loadPreview(img,copies[i],priority);
-    });
-    if(sliding)Promise.all(pending).then(()=>item.classList.remove('loading-row'));
+      const loading=loadPreview(img,copy,priority);
+      if(visible || !desktopCovers.matches)pending.push(loading);
+    }
+    // A distant panel must not hold a fully decoded visible row still.
+    if(sliding && pending.length && item.classList.contains('loading-row')){
+      Promise.all(pending).then(()=>item.classList.remove('loading-row'));
+    }
   }
   function reveal(item) {
     item.classList.remove('waiting','offscreen');

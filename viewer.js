@@ -202,7 +202,7 @@ function createViewer(view, ids, title, initial=0, dismiss=null) {
     }
     async function interim(){
       if(fallback.signal.aborted || hasLargeImage())return;
-      const preview=await requestPreview(id,1440,'auto',fallback.signal,null);
+      const preview=await requestPreview(id,1440,'auto',fallback.signal,null,desktopCovers.matches);
       if(preview && !fallback.signal.aborted && token===version && !disposed &&
           !hasLargeImage())present(preview.image,id);
     }

@@ -15,12 +15,14 @@ function installPointer() {
   const trail=[], points=[];
   let word=-1, last=-Infinity, frame=0, horizontal=40;
   let enabled=false, x=-50, y=-50, press=null;
+  let cursorFrame=0, hoverTarget=null, lastDrawnPoint=null;
   let videoActive=inVideoFullscreen();
 
   function clearTrail(){
     cancelAnimationFrame(frame);
     frame=0;
     points.length=0;
+    lastDrawnPoint=null;
     last=-Infinity;
     for(const el of trail)el.hidden=true;
   }
@@ -35,19 +37,23 @@ function installPointer() {
     if(!points.length || now-last>=lifetime){clearTrail();return;}
     let j=points.length-1;
     const head=points[j];
+    const moved=head!==lastDrawnPoint;
+    lastDrawnPoint=head;
     for(let n=0;n<maxWords;n++){
       const el=trail[n];
       const s=head.s-.78-n;
       while(j>0&&points[j-1].s>s)j--;
-      if(!j || s<0){el.hidden=true;continue;}
+      if(!j || s<0){if(!el.hidden)el.hidden=true;continue;}
       const a=points[j-1], b=points[j];
       const t=(s-a.s)/(b.s-a.s);
       const age=Math.max(0,now-(a.time+(b.time-a.time)*t))/lifetime;
-      if(age>=1){el.hidden=true;continue;}
-      const left=a.x+(b.x-a.x)*t, top=a.y+(b.y-a.y)*t;
+      if(age>=1){if(!el.hidden)el.hidden=true;continue;}
       const fade=1-age*age*(3-2*age);
-      el.hidden=false;
-      el.style.transform='translate3d('+left+'px,'+top+'px,0) translate(-50%,-50%)';
+      if(moved){
+        const left=a.x+(b.x-a.x)*t, top=a.y+(b.y-a.y)*t;
+        if(el.hidden)el.hidden=false;
+        el.style.transform='translate3d('+left+'px,'+top+'px,0) translate(-50%,-50%)';
+      }
       el.style.opacity=(.92-.10*n)*fade*Math.min(1,.18+s*3);
     }
     frame=requestAnimationFrame(drawTrail);
@@ -77,18 +83,31 @@ function installPointer() {
     if(!frame)frame=requestAnimationFrame(drawTrail);
   }
   function hide(){
+    cancelAnimationFrame(cursorFrame);
+    cursorFrame=0;
+    hoverTarget=null;
     root.classList.remove('mouse-on');
     enabled=false;
     clear();
   }
-  function update(target){
+  // Preserve the mouse path for the lettering, but read gallery geometry
+  // and write the cursor transform only once per display frame.
+  function paintCursor(){
+    cursorFrame=0;
+    const target=hoverTarget?.isConnected ? hoverTarget : document.elementFromPoint(x,y);
     const shot=target?.closest('[data-turn]');
-    pointer.classList.toggle('flip',Boolean(shot));
     const rect=shot?.getBoundingClientRect();
+    pointer.style.transform='translate3d('+(x-12)+'px,'+(y-12)+'px,0)';
+    pointer.classList.toggle('flip',Boolean(shot));
     pointer.classList.toggle('back',!!rect && x<rect.left+rect.width/2);
   }
+  function queueCursor(target){
+    if(!enabled)return;
+    hoverTarget=target;
+    if(!cursorFrame)cursorFrame=requestAnimationFrame(paintCursor);
+  }
   function refresh(){
-    if(enabled)update(document.elementFromPoint(x,y));
+    queueCursor(null);
   }
   window.addEventListener('pointermove',event=>{
     if(videoActive||event.pointerType!=='mouse'){if(enabled)hide();return;}
@@ -97,8 +116,7 @@ function installPointer() {
       root.classList.add('mouse-on');
     }
     x=event.clientX; y=event.clientY;
-    pointer.style.transform='translate3d('+(x-12)+'px,'+(y-12)+'px,0)';
-    update(event.target);
+    queueCursor(event.target);
     if(press && Math.hypot(x-press.x,y-press.y)>7)press.moved=true;
     trace(performance.now());
   },{passive:true});
@@ -123,7 +141,7 @@ function installPointer() {
     }
     press=null;
   },true);
-  document.addEventListener('pointerover',e=>{if(enabled)update(e.target)});
+  document.addEventListener('pointerover',e=>queueCursor(e.target));
   window.addEventListener('blur',hide);
   window.addEventListener('scroll',refresh,{passive:true});
   function syncFullscreen(event){
@@ -137,5 +155,5 @@ function installPointer() {
     document.addEventListener(type,syncFullscreen,true);
   }
   quiet.addEventListener('change',clear);
-  return ()=>{clear();requestAnimationFrame(refresh)};
+  return ()=>{clear();refresh()};
 }

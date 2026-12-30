@@ -138,6 +138,7 @@ main { padding-inline:var(--edge); min-height:calc(100svh - var(--head)) }
 main img:not([src]) { visibility:hidden }
 .returning .track,.spread.offscreen .track,.spread.waiting .track,.spread.loading-row .track,.spread:active .track { animation-play-state:paused }
 @media(hover:hover) {
+  .spread { contain:paint }
   .spread:has(.plate:hover) .track { animation-play-state:paused }
 }
 .spread:has(.plate:focus-visible) .track { animation:none }
